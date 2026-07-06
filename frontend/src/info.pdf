@@ -1,0 +1,646 @@
+# Multilingual Implementation Guide
+## Nangarhar University - Computer Science Faculty Website
+
+This document explains the complete process of implementing the multilingual (English, Pashto, Dari) feature on the website.
+
+---
+
+## ⚠️ PROBLEM BEFORE FIX
+
+The original code had issues with language selection:
+1. When selecting "English", it tried to translate (wrong behavior)
+2. Missing proper reset logic to return to original English content
+3. Cookie was being set even for 'en' language selection
+
+---
+
+## ✅ SOLUTION PROVIDED
+
+Fixed the language selection to properly:
+1. **English** - Reloads page to show original content (no translation)
+2. **Pashto (پشتو)** - Applies translation via Google Translate
+3. **Dari (دری)** - Applies translation via Google Translate
+
+---
+
+## Table of Contents
+
+1. [Overview](#overview)
+2. [Technology Used](#technology-used)
+3. [File Structure](#file-structure)
+4. [Files Modified](#files-modified)
+5. [Exact Changes Made](#exact-changes-made)
+6. [Implementation Steps](#implementation-steps)
+7. [Key Components](#key-components)
+8. [How Translation Works](#how-translation-works)
+9. [Testing](#testing)
+
+---
+
+## Overview
+
+The website supports three languages:
+- **English** (en) - Default language
+- **Pashto** (ps) - پشتو
+- **Dari** (fa) - دری
+
+The system uses **Google Translate** widget for automatic translation of content.
+
+---
+
+## Technology Used
+
+- **React** - Frontend framework
+- **Google Translate Widget** - Translation service
+- **localStorage** - Language persistence
+- **Tailwind CSS** - Styling
+
+---
+
+## File Structure
+
+```
+frontend/src/
+├── components/
+│   ├── home-page/
+│   │   └── Header.jsx          # Language selector in header
+│   ├── admin/
+│   │   └── AdminDashboard.jsx   # Language selector in admin panel
+│   └── TranslationProvider.jsx # Loads Google Translate script
+├── hooks/
+│   └── useTranslation.js       # Translation logic hook
+├── App.jsx                   # Main app with TranslationProvider
+└── index.html               # Contains translation CSS styles
+```
+
+---
+
+## Files Modified
+
+1. **frontend/src/hooks/useTranslation.js** - Main translation logic fix
+2. **frontend/src/components/TranslationProvider.jsx** - Skip loading script for English
+3. **frontend/src/components/home-page/Header.jsx** - Language dropdown
+4. **frontend/src/components/admin/AdminDashboard.jsx** - Language dropdown in admin
+
+---
+
+## Exact Changes Made
+
+### 1. useTranslation.js - CRITICAL FIX
+
+**Problem:** When selecting English, it tried to translate instead of resetting to original content.
+
+**Solution:** Modified `changeLanguage` function:
+
+```javascript
+// BEFORE (WRONG):
+const changeLanguage = useCallback((langCode) => {
+  setCurrentLanguage(langCode);
+  clearCookies();
+  setTimeout(() => {
+    setCookie(langCode);  // WRONG: Sets cookie even for English
+    setTimeout(() => {
+      applyWidget(langCode);
+    }, 200);
+  }, 100);
+}, []);
+
+// AFTER (CORRECT):
+const changeLanguage = useCallback((langCode) => {
+  setCurrentLanguage(langCode);
+  clearCookies();
+  
+  // If selecting English, reset to original content by reloading
+  if (langCode === 'en') {
+    localStorage.setItem('siteLanguage', 'en');
+    window.location.reload();  // Reload to get original English content
+    return;
+  }
+  
+  // For other languages (ps, fa), apply translation
+  setTimeout(() => {
+    setCookie(langCode);
+    setTimeout(() => {
+      applyWidget(langCode);
+    }, 200);
+  }, 100);
+}, []);
+```
+
+### 2. TranslationProvider.jsx - Skip script for English
+
+**Problem:** Loaded Google Translate script even for English (unnecessary).
+
+**Solution:** Add early return for English:
+
+```javascript
+// BEFORE:
+useEffect(() => {
+  loadScript();  // Always loads
+  if (savedLanguage && savedLanguage !== 'en') {
+    setTimeout(() => applyTranslation(savedLanguage), 1500);
+  }
+}, [savedLanguage]);
+
+// AFTER:
+useEffect(() => {
+  // If language is English, no need to load translation script
+  if (savedLanguage === 'en') {
+    return;
+  }
+  loadScript();
+  if (savedLanguage && savedLanguage !== 'en') {
+    setTimeout(() => applyTranslation(savedLanguage), 1500);
+  }
+}, [savedLanguage]);
+```
+
+### 3. AdminDashboard.jsx - Added language dropdown
+
+**New code added:**
+
+```javascript
+// Imports added:
+import { ChevronDown } from "lucide-react";
+
+// Language options added:
+const languages = [
+  { value: "en", label: "English" },
+  { value: "ps", label: "پشتو" },
+  { value: "fa", label: "دری" },
+];
+
+// State added:
+const [languageDropdownOpen, setLanguageDropdownOpen] = useState(false);
+
+// Language functions added:
+const currentLanguage = typeof window !== 'undefined' 
+  ? localStorage.getItem('siteLanguage') || 'en' : 'en';
+const currentLanguageLabel = languages.find(l => l.value === currentLanguage)?.label || "English";
+
+const handleLanguageChange = (lang) => {
+  if (typeof window !== 'undefined') {
+    localStorage.setItem('siteLanguage', lang.value);
+    window.location.reload();
+  }
+};
+```
+
+---
+
+## Implementation Steps
+
+### Step 1: Add TranslationProvider Component
+
+**File:** `frontend/src/components/TranslationProvider.jsx`
+
+This component:
+- Loads Google Translate script
+- Applies saved language on page load
+- Hides translation UI elements (banner, popup)
+
+```jsx
+import { useEffect, useRef } from 'react';
+
+const TranslationProvider = ({ children, savedLanguage }) => {
+  const initialized = useRef(false);
+  const scriptLoaded = useRef(false);
+
+  // Load Google Translate script
+  const loadScript = () => {
+    if (scriptLoaded.current || document.getElementById('google-translate-script')) {
+      scriptLoaded.current = true;
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.id = 'google-translate-script';
+    script.src = '//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
+    script.async = true;
+    script.defer = true;
+    document.body.appendChild(script);
+
+    window.googleTranslateElementInit = () => {
+      new window.google.translate.TranslateElement({
+        pageLanguage: 'en',
+        includedLanguages: 'en,ps,fa',
+        layout: window.google.translate.TranslateElement.InlineLayout.HIDDEN,
+        autoDisplay: false
+      }, 'google_translate_element');
+    };
+
+    scriptLoaded.current = true;
+  };
+
+  // Apply translation when language changes
+  const applyTranslation = (lang) => {
+    if (lang === 'en') return;
+    
+    const targetLang = lang;
+    const tryApply = () => {
+      const select = document.querySelector('.goog-te-combo');
+      if (select) {
+        select.value = targetLang;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      }
+      return false;
+    };
+    
+    setTimeout(tryApply, 500);
+  };
+
+  useEffect(() => {
+    if (savedLanguage === 'en') return;
+    loadScript();
+    setTimeout(() => applyTranslation(savedLanguage), 1500);
+  }, [savedLanguage]);
+
+  return (
+    <>
+      <div id="google_translate_element" style={{ display: 'none' }} />
+      {/* CSS to hide translation UI */}
+      <style>{`
+        .skiptranslate { display: none !important; }
+        .goog-te-banner-frame { display: none !important; }
+      `}</style>
+      {children}
+    </>
+  );
+};
+
+export default TranslationProvider;
+```
+
+---
+
+### Step 2: Create useTranslation Hook
+
+**File:** `frontend/src/hooks/useTranslation.js`
+
+This hook manages language switching and persistence.
+
+```jsx
+import { useState, useEffect, useCallback } from 'react';
+
+const useTranslation = () => {
+  const [currentLanguage, setCurrentLanguage] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('siteLanguage');
+      return saved || 'en';
+    }
+    return 'en';
+  });
+
+  const languageMap = {
+    en: 'en',
+    ps: 'ps',
+    fa: 'fa'
+  };
+
+  // Save language to localStorage
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('siteLanguage', currentLanguage);
+    }
+  }, [currentLanguage]);
+
+  // Clear translation cookies
+  const clearCookies = () => {
+    try {
+      document.cookie = 'googtrans=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+      document.cookie = 'googtrans=; path=/; domain=.nu.edu.af; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+    } catch (e) {
+      console.error('Cookie error:', e);
+    }
+  };
+
+  // Set translation cookie
+  const setCookie = (langCode) => {
+    const lang = languageMap[langCode] || langCode;
+    clearCookies();
+    if (lang !== 'en') {
+      document.cookie = `googtrans=/en/${lang}; path=/`;
+    }
+  };
+
+  // Apply translation via Google Translate widget
+  const applyWidget = (langCode) => {
+    const targetLang = languageMap[langCode] || langCode;
+    
+    const tryApply = () => {
+      const select = document.querySelector('.goog-te-combo');
+      if (select) {
+        select.value = targetLang;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      }
+      return false;
+    };
+    
+    setTimeout(tryApply, 300);
+  };
+
+  // Change language function
+  const changeLanguage = useCallback((langCode) => {
+    setCurrentLanguage(langCode);
+    clearCookies();
+    
+    // If English, reload page to get original content
+    if (langCode === 'en') {
+      localStorage.setItem('siteLanguage', 'en');
+      window.location.reload();
+      return;
+    }
+    
+    // For other languages, apply translation
+    setTimeout(() => {
+      setCookie(langCode);
+      setTimeout(() => {
+        applyWidget(langCode);
+      }, 200);
+    }, 100);
+  }, []);
+
+  return {
+    currentLanguage,
+    changeLanguage,
+    languageMap
+  };
+};
+
+export default useTranslation;
+```
+
+---
+
+### Step 3: Update App.jsx
+
+**File:** `frontend/src/App.jsx`
+
+Wrap the app with TranslationProvider.
+
+```jsx
+import TranslationProvider from "./components/TranslationProvider";
+
+function App() {
+  const [savedLanguage, setSavedLanguage] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('siteLanguage') || 'en';
+    }
+    return 'en';
+  });
+
+  return (
+    <TranslationProvider savedLanguage={savedLanguage}>
+      <BrowserRouter>
+        <Routes>
+          {/* ... routes */}
+        </Routes>
+      </BrowserRouter>
+    </TranslationProvider>
+  );
+}
+
+export default App;
+```
+
+---
+
+### Step 4: Add Language Selector in Header
+
+**File:** `frontend/src/components/home-page/Header.jsx`
+
+```jsx
+import useTranslation from "../../hooks/useTranslation";
+
+// Language options
+const languages = [
+  { value: "en", label: "English" },
+  { value: "ps", label: "پشتو" },
+  { value: "fa", label: "دری" },
+];
+
+export default function Header() {
+  const { currentLanguage, changeLanguage } = useTranslation();
+  
+  const handleLanguageChange = (lang) => {
+    changeLanguage(lang.value);
+    setActiveDropdown(null);
+  };
+
+  const currentLanguageLabel = languages.find(l => l.value === currentLanguage)?.label || "English";
+
+  return (
+    <div className="relative">
+      <button
+        onClick={() => handleDropdownToggle("Language")}
+        className="flex items-center justify-center gap-1 px-4 py-2 min-w-[100px] rounded-lg border..."
+      >
+        <span className="text-sm font-medium text-brandWhite">{currentLanguageLabel}</span>
+        <ChevronDown className={`w-4 h-4 ${activeDropdown === "Language" ? "rotate-180" : ""}`} />
+      </button>
+      {activeDropdown === "Language" && (
+        <ul className="absolute right-0 mt-1 w-full min-w-[100px] bg-gray-900/95 backdrop-blur-md border...">
+          {languages.map((lang) => (
+            <li key={lang.value}>
+              <button
+                onClick={() => {
+                  handleLanguageChange(lang);
+                  handleDropdownClose();
+                }}
+                className={`block w-full text-left px-4 py-2 text-sm ${
+                  currentLanguage === lang.value
+                    ? "bg-primary/70 text-brandWhite font-semibold border-l-2 border-brandWhite"
+                    : "text-brandWhite hover:bg-secondary/60"
+                }`}
+              >
+                {lang.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+```
+
+**Important:** Remove `notranslate` class from menu items so they can be translated.
+
+```jsx
+// Before (not translated)
+// className="... notranslate"
+
+// After (can be translated)
+// className="..."
+```
+
+---
+
+### Step 5: Add Language Selector in Admin Dashboard
+
+**File:** `frontend/src/components/admin/AdminDashboard.jsx`
+
+```jsx
+import { ChevronDown } from "lucide-react";
+
+// Language options
+const languages = [
+  { value: "en", label: "English" },
+  { value: "ps", label: "پشتو" },
+  { value: "fa", label: "دری" },
+];
+
+export default function AdminDashboard() {
+  const [languageDropdownOpen, setLanguageDropdownOpen] = useState(false);
+  
+  const currentLanguage = typeof window !== 'undefined' ? localStorage.getItem('siteLanguage') || 'en' : 'en';
+  const currentLanguageLabel = languages.find(l => l.value === currentLanguage)?.label || "English";
+  
+  const handleLanguageChange = (lang) => {
+    localStorage.setItem('siteLanguage', lang.value);
+    window.location.reload();
+  };
+
+  return (
+    <div className="relative mb-6">
+      <button
+        onClick={() => setLanguageDropdownOpen(!languageDropdownOpen)}
+        className="flex items-center justify-between w-full px-3 py-2 rounded-lg border border-gray-300 bg-gray-50..."
+      >
+        <span className="text-sm font-medium text-gray-700">{currentLanguageLabel}</span>
+        <ChevronDown className={`w-4 h-4 ${languageDropdownOpen ? "rotate-180" : ""}`} />
+      </button>
+      {languageDropdownOpen && (
+        <ul className="absolute right-0 mt-1 w-full bg-white border border-gray-300 rounded-lg shadow-lg z-10 overflow-hidden">
+          {languages.map((lang) => (
+            <li key={lang.value}>
+              <button
+                onClick={() => {
+                  handleLanguageChange(lang);
+                  setLanguageDropdownOpen(false);
+                }}
+                className={`block w-full text-left px-3 py-2 text-sm ${
+                  currentLanguage === lang.value
+                    ? "bg-blue-500 text-white font-semibold"
+                    : "text-gray-700 hover:bg-gray-100"
+                }`}
+              >
+                {lang.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+```
+
+---
+
+### Step 6: Add CSS to Hide Translation UI
+
+**File:** `frontend/index.html`
+
+Add this in the `<head>` section:
+
+```html
+<style>
+.skiptranslate { display: none !important; }
+.goog-te-banner-frame { display: none !important; }
+.goog-te-banner { display: none !important; }
+#goog-gt-tt, .goog-te-balloon-frame { display: none !important; }
+.goog-text-highlight { background: none !important; box-shadow: none !important; }
+.notranslate { translate: no !important; }
+div[style*="position: fixed"][style*="bottom"][style*="right"] { display: none !important; }
+.goog-te-loading { display: none !important; }
+.goog-te-popup { display: none !important; visibility: hidden !important; }
+</style>
+```
+
+---
+
+## How Translation Works
+
+### 1. User selects a language
+Click on the language dropdown and select desired language (English, پشتو, or دری)
+
+### 2. Language change process
+- For **English**: Clears cookies and reloads page to show original content
+- For **Pashto/Dari**: 
+  - Sets `googtrans` cookie
+  - Finds Google Translate dropdown element
+  - Sets value and triggers change event
+
+### 3. Translation persistence
+- Selected language is saved to `localStorage`
+- On page reload, saved language is retrieved and applied
+
+---
+
+## Key Components
+
+| Component | Purpose |
+|-----------|---------|
+| TranslationProvider | Loads Google Translate script |
+| useTranslation | Manages language state and switching |
+| Header.jsx | Main website language selector |
+| AdminDashboard.jsx | Admin panel language selector |
+| App.jsx | Wraps app with TranslationProvider |
+
+---
+
+## Testing
+
+1. **Test language switching:**
+   - Click English → Page reloads with English content
+   - Click پشتو → Page translates to Pashto
+   - Click دری → Page translates to Dari
+
+2. **Test persistence:**
+   - Select language
+   - Close browser
+   - Reopen page
+   - Language should be persisted
+
+3. **Test admin panel:**
+   - Go to /admin
+   - Select language from sidebar
+   - Dashboard should translate
+
+---
+
+## Troubleshooting
+
+### Translation not working?
+- Make sure Google Translate script loads
+- Check browser console for errors
+- Verify localStorage has correct value
+
+### Translation UI showing?
+- Check CSS styles in index.html
+- Make sure styles are properly loaded
+
+### Page not reloading for English?
+- Verify `changeLanguage` function handles 'en' case
+- Check if `window.location.reload()` is called
+
+---
+
+## Notes
+
+- The website uses **automatic translation** via Google Translate
+- Not all translations will be perfect - Google Translate provides machine translation
+- For production, consider professional translation services
+- The `notranslate` class can be used to prevent specific elements from being translated
+
+---
+
+## Author
+
+Nangarhar University - Computer Science Faculty
+Website Development Team
+
+Date: 2024
